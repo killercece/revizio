@@ -141,7 +141,7 @@ def test_other_user_starts_clean_and_is_isolated():
 
 
 def test_francais_isolation_and_admin_view():
-    francais._deps['ask_proxy'] = lambda system, user_content, **k: (
+    francais._deps['ask_ai'] = lambda system, user_content, **k: (
         {'titre': 'T', 'consigne': 'C', 'passage': {'source': 'S', 'texte': 'Texte.'},
          'questions': [{'enonce': 'Q', 'attendu': 'A'}]})
     import time

@@ -42,11 +42,11 @@ def inject_globals():
 # Configuration base de donnees
 DB_PATH = Path('data/app.db')
 
-# Configuration du proxy Claude (module histoire-geo)
+# Configuration du modele local (module histoire-geo)
 # Le token reste cote serveur et ne doit JAMAIS partir vers le navigateur.
-PROXY_URL = os.getenv('PROXY_URL', 'http://10.0.0.40:8005/v1/messages')
-PROXY_TOKEN = os.getenv('PROXY_TOKEN', '')
-PROXY_MODEL = os.getenv('PROXY_MODEL', 'claude-sonnet-4-6')
+IA_URL = os.getenv('IA_URL', 'http://10.0.0.40:8700/v1/messages')
+IA_TOKEN = os.getenv('IA_TOKEN', '')
+IA_MODEL = os.getenv('IA_MODEL', 'flash-next')
 
 # Registre des outils disponibles
 TOOLS = [
@@ -194,7 +194,7 @@ def get_tool_stats(db, tool_id, owner):
     }
 
 
-# === PROXY CLAUDE (module histoire-geo) ===
+# === MODELE LOCAL (module histoire-geo) ===
 
 def _salvage_list(text):
     """Recupere les objets JSON complets d'un tableau, meme si la reponse est
@@ -236,25 +236,27 @@ def _salvage_list(text):
     return objs
 
 
-def ask_proxy(system, user_content, max_tokens=600, list_key=None, temperature=None):
-    """Interroge le proxy Claude et renvoie le JSON parse de la reponse.
+def ask_ai(system, user_content, max_tokens=600, list_key=None, temperature=None):
+    """Interroge le modele local et renvoie le JSON parse de la reponse.
 
-    Effectue un POST sur PROXY_URL (header Authorization: Bearer PROXY_TOKEN).
+    Effectue un POST sur IA_URL (header Authorization: Bearer IA_TOKEN).
     Le texte renvoye peut etre encadre de fences ```json ... ``` : on les
     retire avant json.loads. Leve une exception claire en cas d'erreur
-    (timeout 120s, reponse invalide, JSON non parsable).
+    (timeout 300s, reponse invalide, JSON non parsable).
 
     Si list_key est fourni, renvoie la liste sous cette cle (ex. 'questions',
     'corrections') et tolere une reponse tronquee en recuperant les objets
     complets. Sinon renvoie le dict complet.
     """
     headers = {
-        'Authorization': f'Bearer {PROXY_TOKEN}',
+        'Authorization': f'Bearer {IA_TOKEN}',
         'Content-Type': 'application/json',
     }
     body = {
-        'model': PROXY_MODEL,
+        'model': IA_MODEL,
         'max_tokens': max_tokens,
+        # Sans raisonnement : plus rapide, et max_tokens reste consacre a la reponse.
+        'thinking': {'type': 'disabled'},
         'system': system,
         'messages': [{'role': 'user', 'content': user_content}],
     }
@@ -262,15 +264,18 @@ def ask_proxy(system, user_content, max_tokens=600, list_key=None, temperature=N
         body['temperature'] = temperature
 
     try:
-        resp = requests.post(PROXY_URL, headers=headers, json=body, timeout=120)
+        resp = requests.post(IA_URL, headers=headers, json=body, timeout=300)
         resp.raise_for_status()
     except requests.exceptions.RequestException as e:
-        raise RuntimeError(f"Echec de l'appel au proxy Claude: {e}")
+        raise RuntimeError(f"Echec de l'appel au modele local: {e}")
 
     try:
-        text = resp.json()['content'][0]['text']
-    except (ValueError, KeyError, IndexError, TypeError) as e:
-        raise RuntimeError(f"Reponse inattendue du proxy Claude: {e}")
+        # On ne garde que les blocs de texte (un bloc de raisonnement peut les preceder).
+        text = ''.join(b['text'] for b in resp.json()['content'] if b.get('type') == 'text')
+        if not text:
+            raise ValueError('aucun texte')
+    except (ValueError, KeyError, AttributeError, TypeError) as e:
+        raise RuntimeError(f"Reponse inattendue du modele local: {e}")
 
     # Retirer d'eventuels fences markdown ```json ... ``` ou ``` ... ```
     text = text.strip()
@@ -294,16 +299,16 @@ def ask_proxy(system, user_content, max_tokens=600, list_key=None, temperature=N
             salvaged = _salvage_list(text)
             if salvaged:
                 logger.warning(
-                    "JSON tronque du proxy : %d objets recuperes", len(salvaged)
+                    "JSON tronque de l'IA : %d objets recuperes", len(salvaged)
                 )
                 return salvaged
-        raise RuntimeError(f"JSON invalide renvoye par le proxy Claude: {e}")
+        raise RuntimeError(f"JSON invalide renvoye par le modele local: {e}")
 
 
 # === MODULE FRANCAIS ===
 # Tables, routes et moteur adaptatif vivent dans francais.py (blueprint).
 import francais
-francais.init(get_db, ask_proxy, DB_PATH, auth.LEGACY_OWNER)
+francais.init(get_db, ask_ai, DB_PATH, auth.LEGACY_OWNER)
 app.register_blueprint(francais.bp)
 
 
@@ -690,13 +695,13 @@ def get_hg_themes():
 
 @app.route('/api/hg/sessions', methods=['POST'])
 def create_hg_session():
-    """Cree une session histoire-geo en mode BATCH (un seul appel au proxy).
+    """Cree une session histoire-geo en mode BATCH (un seul appel IA).
 
     Body {themes:[ids], count:10} (themes vide = tous les themes).
 
     Genere `count` questions reparties sur les themes choisis : quelques
     questions illustrees (geo) piochees dans la banque (max ~3), le reste en
-    questions texte generees EN UN SEUL appel ask_proxy. Le mapping complet
+    questions texte generees EN UN SEUL appel ask_ai. Le mapping complet
     (avec expected_answer) est conserve cote serveur dans pause_state ; le
     client ne recoit jamais expected_answer.
     """
@@ -826,12 +831,12 @@ def create_hg_session():
             user_content = '\n'.join(lines)
 
             try:
-                generated = ask_proxy(
+                generated = ask_ai(
                     system, user_content, max_tokens=2500,
                     list_key='questions', temperature=1.0
                 )
             except RuntimeError as e:
-                logger.error(f"Erreur proxy (generation batch): {e}")
+                logger.error(f"Erreur IA (generation batch): {e}")
                 return jsonify({"error": "Service IA indisponible"}), 502
 
             for q in generated:
@@ -843,7 +848,7 @@ def create_hg_session():
                         'question': q.get('question', ''),
                         'expected_answer': q.get('expected_answer') or None,
                     })
-            # Tronquer si le proxy en a renvoye trop
+            # Tronquer si l'IA en a renvoye trop
             text_questions = text_questions[:n_text]
 
         # Construire la liste finale + mapping serveur
@@ -916,7 +921,7 @@ def create_hg_session():
 
 @app.route('/api/hg/sessions/<int:session_id>/correct', methods=['POST'])
 def correct_hg_session(session_id):
-    """Corrige TOUTES les reponses d'une session en UN SEUL appel au proxy.
+    """Corrige TOUTES les reponses d'une session en UN SEUL appel au modele.
 
     Body {answers:[{idx, answer}]}. Le mapping des questions (et les reponses
     attendues) est relu depuis pause_state ; on n'accorde aucune confiance au
@@ -974,18 +979,18 @@ def correct_hg_session(session_id):
         lines.append(entry)
     user_content = '\n'.join(lines)
 
-    # Repli gracieux : si le proxy echoue, on ne plante PAS. On renvoie quand
+    # Repli gracieux : si l'IA echoue, on ne plante PAS. On renvoie quand
     # meme un resultat (en s'appuyant sur les reponses attendues) pour que
     # l'eleve voie ses corrections.
-    proxy_failed = False
+    ai_failed = False
     corr_list = []
     try:
-        corr_list = ask_proxy(
+        corr_list = ask_ai(
             system, user_content, max_tokens=4096, list_key='corrections'
         )
     except RuntimeError as e:
-        logger.error(f"Erreur proxy (correction batch): {e}")
-        proxy_failed = True
+        logger.error(f"Erreur IA (correction batch): {e}")
+        ai_failed = True
 
     # Apparier les corrections par idx (valeurs par defaut si manquant)
     corr_by_idx = {}

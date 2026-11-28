@@ -61,11 +61,11 @@ INITIAL_PROFILE = (
 GENERIC_PROFILE = "Élève de seconde, profil à établir au fil des exercices."
 
 
-def init(get_db, ask_proxy, db_path, legacy_owner):
-    """Branche le module sur l'app (connexion DB, proxy Claude) et cree les tables.
+def init(get_db, ask_ai, db_path, legacy_owner):
+    """Branche le module sur l'app (connexion DB, modele local) et cree les tables.
     Les donnees creees avant les comptes sont rattachees a `legacy_owner`."""
     _deps['get_db'] = get_db
-    _deps['ask_proxy'] = ask_proxy
+    _deps['ask_ai'] = ask_ai
     _deps['db_path'] = db_path
     _deps['legacy_owner'] = legacy_owner
     ensure_tables(db_path, legacy_owner)
@@ -80,14 +80,14 @@ class ApiError(Exception):
 
 
 def _ask(*args, **kwargs):
-    """Appel IA avec une seconde tentative : le proxy coupe parfois la connexion
+    """Appel IA avec une seconde tentative : la connexion au modele peut etre coupee
     sans reponse, un nouvel essai passe presque toujours."""
     try:
-        return _deps['ask_proxy'](*args, **kwargs)
+        return _deps['ask_ai'](*args, **kwargs)
     except RuntimeError as e:
         logger.warning(f"Appel IA echoue, nouvel essai : {e}")
         time.sleep(RETRY_DELAY_SECONDS)
-        return _deps['ask_proxy'](*args, **kwargs)
+        return _deps['ask_ai'](*args, **kwargs)
 
 
 def _start_job(user, fn):

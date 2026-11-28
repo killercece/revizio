@@ -1,7 +1,7 @@
 /**
  * Revizio - Histoire-Géo (révision Brevet 3e) — MODE BATCH
  *
- * Le proxy IA etant lent, on genere TOUTES les questions d'un coup, l'eleve
+ * Le modele IA etant lent, on genere TOUTES les questions d'un coup, l'eleve
  * repond a tout, puis une seule correction groupee est demandee a la fin.
  *
  * Flux :
@@ -211,7 +211,7 @@ function toggleSelectAll() {
 // === CREATION DE SESSION + GENERATION DES QUESTIONS ===
 
 /**
- * Cree la session et recupere les 10 questions (un seul appel proxy, long).
+ * Cree la session et recupere les 10 questions (un seul appel IA, long).
  */
 async function startSession() {
     if (busy || selectedThemeIds.length === 0) return;

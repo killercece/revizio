@@ -1,4 +1,4 @@
-"""Tests du module Francais : moteur adaptatif et routes (proxy IA simule).
+"""Tests du module Francais : moteur adaptatif et routes (modele IA simule).
 
 Lancer depuis la racine du projet, sur une base jetable :
     python tests/test_francais.py
@@ -123,11 +123,11 @@ def test_routes():
     calls = []
     answers = {'gen': GEN, 'corr': corr(0.9, {'effet': 0.9})}
 
-    def fake_proxy(system, user_content, max_tokens=600, list_key=None, temperature=None):
+    def fake_ai(system, user_content, max_tokens=600, list_key=None, temperature=None):
         calls.append(user_content)
         return answers['gen'] if 'conçois' in system else answers['corr']
 
-    francais._deps['ask_proxy'] = fake_proxy
+    francais._deps['ask_ai'] = fake_ai
     c = revizio.app.test_client()
 
     assert c.get('/francais/').status_code == 200
@@ -161,18 +161,18 @@ def test_routes():
     assert 'Profil mis à jour' in ov['profile']
     assert 'orthographe' in calls[-1].split('COMPÉTENCES À NOTER')[1].split('\n')[0]
 
-    # echec du proxy a la correction : message propre, rien n'est enregistre
+    # echec de l'IA a la correction : message propre, rien n'est enregistre
     ex2 = post(c, '/api/fr/next', json={'skill': 'plan', 'fresh': True}).get_json()
 
-    # un incident passager du proxy est absorbe par la seconde tentative
+    # un incident passager de l'IA est absorbe par la seconde tentative
     flaky = {'n': 0}
 
-    def flaky_proxy(*a, **k):
+    def flaky_ai(*a, **k):
         flaky['n'] += 1
         if flaky['n'] == 1:
             raise RuntimeError('connexion coupee')
-        return fake_proxy(*a, **k)
-    francais._deps['ask_proxy'] = flaky_proxy
+        return fake_ai(*a, **k)
+    francais._deps['ask_ai'] = flaky_ai
     francais.RETRY_DELAY_SECONDS = 0
     ok = post(c, f"/api/fr/exercises/{ex2['id']}/correct", json={'answers': {'1': 'x'}})
     assert ok.status_code == 200 and flaky['n'] == 2
@@ -180,13 +180,13 @@ def test_routes():
     ex2 = post(c, '/api/fr/next', json={'skill': 'plan', 'fresh': True}).get_json()
 
     def boom(*a, **k):
-        raise RuntimeError('proxy down')
-    francais._deps['ask_proxy'] = boom
+        raise RuntimeError('ia down')
+    francais._deps['ask_ai'] = boom
     resp = post(c, f"/api/fr/exercises/{ex2['id']}/correct", json={'answers': {'1': 'x'}})
     assert resp.status_code == 502
 
     # premier essai moyen -> retry possible, corrige verrouille puis debloque
-    francais._deps['ask_proxy'] = fake_proxy
+    francais._deps['ask_ai'] = fake_ai
     answers['corr'] = corr(0.5, {'plan': 0.5})
     r1 = post(c, f"/api/fr/exercises/{ex2['id']}/correct", json={'answers': {'1': 'x'}}).get_json()
     assert r1['can_retry'] and r1['modele'] is None

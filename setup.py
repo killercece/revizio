@@ -180,7 +180,7 @@ HG_THEMES = [
 # Banque de questions illustrees (geographie) rattachees a un theme par intitule.
 # Format: (intitule_theme, image_path, description, question, expected_answer)
 # image_path est relatif a static/ (utilisable via url_for('static', filename=...)).
-# description sert au proxy a corriger sans "voir" l'image.
+# description sert au modele a corriger sans "voir" l'image.
 # Reperes conformes au programme officiel du DNB — cartes de revision d'apres
 # histographie.net (O. Fourrier).
 HG_ILLUSTRATED = [
